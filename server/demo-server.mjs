@@ -295,6 +295,10 @@ function pushLimited(key, max) {
 
 const clip = (value, size) => String(value ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim().slice(0, size);
 
+// One student: the class, three shared courses at three levels, their own classes and the team.
+const MAX_DEVICE_ROOMS = 40;
+const INBOX_KINDS = new Set(["notice", "reminder", "course"]);
+
 async function handlePush(request, response, action) {
   if (action === "key") return sendJson(response, 200, { publicKey: pushHub.publicKey });
   if (request.method !== "POST") return sendJson(response, 405, { error: "method-not-allowed" });
@@ -304,11 +308,20 @@ async function handlePush(request, response, action) {
   } catch (error) {
     return sendJson(response, error.status ?? 400, { error: "invalid-body" });
   }
+  if (action === "inbox") {
+    // Every open student screen asks four times a minute, and a classroom can share one address.
+    if (pushLimited(`inbox:${clientKey(request)}`, 1200)) return sendJson(response, 429, { error: "rate-limited" });
+    const rooms = Array.isArray(body?.rooms) ? body.rooms.slice(0, MAX_DEVICE_ROOMS).map(String).filter(pushHub.validRoom) : [];
+    return sendJson(response, 200, { messages: pushHub.recent(rooms, Number(body?.since) || 0) });
+  }
   const room = String(body?.room ?? "");
   if (!pushHub.validRoom(room)) return sendJson(response, 400, { error: "invalid-room" });
-  if (pushLimited(`ip:${clientKey(request)}`, 40)) return sendJson(response, 429, { error: "rate-limited" });
+  if (pushLimited(`ip:${clientKey(request)}`, 400)) return sendJson(response, 429, { error: "rate-limited" });
   if (action === "subscribe") {
     const result = pushHub.subscribe(room, body?.subscription);
+    if (result.ok && Array.isArray(body?.rooms)) {
+      for (const extra of new Set(body.rooms.slice(0, MAX_DEVICE_ROOMS).map(String))) if (extra !== room) pushHub.subscribe(extra, body.subscription);
+    }
     return sendJson(response, result.ok ? 200 : 400, result);
   }
   if (action === "unsubscribe") return sendJson(response, 200, pushHub.unsubscribe(room, String(body?.endpoint ?? "")));
@@ -320,7 +333,7 @@ async function handlePush(request, response, action) {
       ? { senderUid: clip(body.chat.senderUid, 80), senderName: clip(body.chat.senderName, 40), senderRole: ["student", "professor", "assistant"].includes(body.chat.senderRole) ? body.chat.senderRole : "student", text: clip(body.chat.text, 1000) }
       : null;
     // Team chat: who wrote what in which team, so the other phones can show it in their own team chat.
-    const team = kind === "team" && /^d{3}-d{1,2}$/.test(String(body?.team?.teamKey ?? ""))
+    const team = kind === "team" && /^\d{3}-\d{1,2}$/.test(String(body?.team?.teamKey ?? ""))
       ? { teamKey: body.team.teamKey, senderUid: clip(body.team.senderUid, 80), senderName: clip(body.team.senderName, 40), senderRole: ["student", "professor", "assistant"].includes(body.team.senderRole) ? body.team.senderRole : "student", text: clip(body.team.text, 1000) }
       : null;
     const message = {
@@ -336,6 +349,7 @@ async function handlePush(request, response, action) {
       ...(team ? { team } : {}),
       ...(chat ? { chat } : {}),
     };
+    if (INBOX_KINDS.has(kind)) pushHub.remember(room, message);
     const result = await pushHub.send(room, message, { except: typeof body?.except === "string" ? body.except : null });
     console.log(`[push] ${kind} room=${room.slice(0, 2)}… sent=${result.sent} failed=${result.failed}`);
     return sendJson(response, 200, result);
@@ -372,7 +386,7 @@ const server = createServer((request, response) => {
   }
   if (path === "/sw.js") return send(response, 200, SERVICE_WORKER, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store", "service-worker-allowed": "/" });
   if (path === "/manifest.webmanifest") return send(response, 200, MANIFEST, { "content-type": "application/manifest+json", "cache-control": "no-store" });
-  const pushRoute = /^\/api\/push\/(key|subscribe|unsubscribe|status|send)$/.exec(path);
+  const pushRoute = /^\/api\/push\/(key|subscribe|unsubscribe|status|send|inbox)$/.exec(path);
   if (pushRoute) return void handlePush(request, response, pushRoute[1]);
   if (path === "/api/health") return sendJson(response, 200, { ok: true, llm: Boolean(LLM_BASE_URL && LLM_API_KEY), model: LLM_MODEL, push: true });
   if (path === "/api/spark/briefing" || path === "/api/spark/notice") {

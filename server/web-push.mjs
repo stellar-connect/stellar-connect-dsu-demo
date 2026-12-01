@@ -63,13 +63,17 @@ export function encryptPayload(subscriptionKeys, plaintext, { salt = randomBytes
 }
 
 const ROOM_PATTERN = /^[A-Z2-9]{6,10}$/;
-const MAX_ROOMS = 2000;
+const MAX_ROOMS = 20_000;
+// Notices kept for students whose phone notifications are off (read by the open app).
+const INBOX_TTL_MS = 24 * 3600_000;
+const INBOX_PER_ROOM = 20;
 const MAX_SUBS_PER_ROOM = 30;
 const ROOM_TTL_MS = 14 * 24 * 3600_000;
 const MAX_STRIKES = 3;
 
 export function createPushHub({ vapid = createVapidKeys(), subject = "https://stellar-connect.ax.dongseo.ac.kr", fetchImpl = globalThis.fetch } = {}) {
   const rooms = new Map();
+  const inbox = new Map();
   // Failed deliveries per endpoint; a device that keeps failing is dropped so counts stay honest.
   const strikes = new Map();
   const strike = (entry, endpoint, fatal) => {
@@ -107,6 +111,19 @@ export function createPushHub({ vapid = createVapidKeys(), subject = "https://st
       return { ok: true };
     },
     devices: room => rooms.get(room)?.subs.size ?? 0,
+    remember(room, message) {
+      if (!ROOM_PATTERN.test(String(room ?? ""))) return;
+      const kept = (inbox.get(room) ?? []).filter(item => message.at - item.at < INBOX_TTL_MS);
+      // Re-added at the end, so the channel left alone longest is dropped first.
+      inbox.delete(room);
+      inbox.set(room, [...kept, message].slice(-INBOX_PER_ROOM));
+      while (inbox.size > MAX_ROOMS) inbox.delete(inbox.keys().next().value);
+    },
+    recent(roomList, since = 0, now = Date.now()) {
+      return [...new Set(roomList)].flatMap(room => inbox.get(room) ?? [])
+        .filter(message => message.at > since && now - message.at < INBOX_TTL_MS)
+        .sort((left, right) => left.at - right.at);
+    },
     // except: the sending device's endpoint, so a team-chat sender is not notified of their own message.
     async send(room, message, { except = null } = {}) {
       const entry = rooms.get(room);
