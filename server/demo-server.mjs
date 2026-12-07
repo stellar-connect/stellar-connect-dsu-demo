@@ -293,6 +293,50 @@ function pushLimited(key, max) {
   return recent.length > max;
 }
 
+// QR 출석 (demo): a phone that scanned the board's QR checks in; the board asks for the list every few seconds.
+// The QR changes every 10 seconds, so a code older than ~30 seconds is refused. Kept in memory for a few hours.
+const ATTEND_SLOT_MS = 10_000;
+const ATTEND_SESSION = /^[A-Z0-9]{8,16}$/;
+const attendSessions = new Map();
+
+async function handleAttend(request, response, action) {
+  if (request.method !== "POST") return sendJson(response, 405, { error: "method-not-allowed" });
+  let body;
+  try {
+    body = JSON.parse(await readBody(request));
+  } catch (error) {
+    return sendJson(response, error.status ?? 400, { error: "invalid-body" });
+  }
+  const session = String(body?.session ?? "");
+  if (!ATTEND_SESSION.test(session)) return sendJson(response, 400, { error: "invalid-session" });
+  // A whole classroom can share one address, and every open board asks about once a second.
+  if (pushLimited(`attend:${clientKey(request)}`, 900)) return sendJson(response, 429, { error: "rate-limited" });
+  const now = Date.now();
+  for (const [key, entry] of attendSessions) if (now - entry.updated > 3 * 60 * 60_000) attendSessions.delete(key);
+  if (action === "list") {
+    const since = Number(body?.since) || 0;
+    const checkins = (attendSessions.get(session)?.checkins ?? []).filter(checkin => checkin.at > since).map(({ name, at }) => ({ name, at }));
+    return sendJson(response, 200, { now, checkins });
+  }
+  const slot = Number(body?.slot);
+  if (!Number.isInteger(slot) || Math.abs(Math.floor(now / ATTEND_SLOT_MS) - slot) > 3) return sendJson(response, 410, { error: "expired" });
+  const name = clip(body?.name, 20);
+  const device = clip(body?.device, 40);
+  if (!name || !device) return sendJson(response, 400, { error: "invalid-checkin" });
+  let entry = attendSessions.get(session);
+  if (!entry) {
+    if (attendSessions.size >= 500) attendSessions.delete(attendSessions.keys().next().value);
+    entry = { updated: now, checkins: [] };
+    attendSessions.set(session, entry);
+  }
+  entry.updated = now;
+  const already = entry.checkins.find(checkin => checkin.device === device);
+  if (already) return sendJson(response, 200, { ok: true, already: true, at: already.at });
+  if (entry.checkins.length >= 300) return sendJson(response, 429, { error: "full" });
+  entry.checkins.push({ name, device, at: now });
+  return sendJson(response, 200, { ok: true, at: now });
+}
+
 const clip = (value, size) => String(value ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim().slice(0, size);
 
 // One student: the class, three shared courses at three levels, their own classes and the team.
@@ -388,6 +432,8 @@ const server = createServer((request, response) => {
   if (path === "/manifest.webmanifest") return send(response, 200, MANIFEST, { "content-type": "application/manifest+json", "cache-control": "no-store" });
   const pushRoute = /^\/api\/push\/(key|subscribe|unsubscribe|status|send|inbox)$/.exec(path);
   if (pushRoute) return void handlePush(request, response, pushRoute[1]);
+  const attendRoute = /^\/api\/attend\/(checkin|list)$/.exec(path);
+  if (attendRoute) return void handleAttend(request, response, attendRoute[1]);
   if (path === "/api/health") return sendJson(response, 200, { ok: true, llm: Boolean(LLM_BASE_URL && LLM_API_KEY), model: LLM_MODEL, push: true });
   if (path === "/api/spark/briefing" || path === "/api/spark/notice") {
     if (request.method !== "POST") return sendJson(response, 405, { error: "method-not-allowed" });
