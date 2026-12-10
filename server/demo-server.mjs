@@ -105,6 +105,17 @@ const MESSAGE_PROMPT = [
   "3~4문장, 250자 이내. 생각 과정은 쓰지 말고 JSON 객체 하나만 출력하세요.",
   "JSON 키: message(완성된 메시지, 문자열)",
 ].join("\n");
+const MAJOR_PROMPT = [
+  "Reasoning: low",
+  "당신은 한국 대학 수업 앱의 'STELLAR AI'입니다. 1학년(전공 미정) 한 분반 학생들의 관심 전공 집계를 읽고, 담당 교수가 전공 안내를 준비하도록 짧게 분석합니다.",
+  "입력(JSON): registered(체크한 학생 수), unregistered(아직 체크하지 않은 학생 수), changed(지난 분석 이후 1지망을 바꾼 학생 수), majors(전공별 name, first=1지망 인원, percent=1지망 비율, delta=이전 대비 증감). 이름은 없고 모든 내용은 시연용 가상 데이터입니다.",
+  "반드시 한글로 된 한국어만 쓰세요. 한자, 중국어, 일본어를 섞지 마세요. 모든 문장은 존댓말(~습니다)로 끝내세요.",
+  "입력에 없는 숫자, 전공 이름, 원인은 절대 만들지 마세요. 숫자는 입력에 있는 숫자만 쓰세요. 학생 개인을 추측하지 마세요.",
+  "summary: 지금 상황을 한두 문장으로. points: 교수가 할 수 있는 일 3가지(쏠린 전공의 안내, 관심이 적은 전공 소개, 아직 체크하지 않은 학생 안내 등), 각 한 문장.",
+  "생각 과정은 쓰지 말고 JSON 객체 하나만 출력하세요.",
+  "JSON 키: summary(문자열), points(문자열 3개의 배열)",
+].join("\n");
+const isMajorAnalysis = value => typeof value.summary === "string" && value.summary.trim().length > 0 && Array.isArray(value.points) && value.points.length >= 1 && value.points.every(item => typeof item === "string");
 const CHAT_FIND_PROMPT = [
   "Reasoning: low",
   "당신은 대학 수업 앱의 'Stellar AI'입니다. 학생이 자기 팀 채팅에서 필요한 내용을 찾도록 돕습니다.",
@@ -258,6 +269,7 @@ async function handleBriefing(request, response) {
     "class-briefing": { input: body?.insights, options: {} },
     "notice-polish": { input: body?.draft, options: { systemPrompt: NOTICE_PROMPT, isValid: isNotice, field: "notice" } },
     "message-draft": { input: body?.message, options: { systemPrompt: MESSAGE_PROMPT, isValid: isMessage, field: "message" } },
+    "major-analysis": { input: body?.majors, options: { systemPrompt: MAJOR_PROMPT, isValid: isMajorAnalysis, field: "analysis" } },
     "chat-find": { input: body?.find, options: { systemPrompt: CHAT_FIND_PROMPT, isValid: isChatFind, field: "find" } },
     "student-qa": { input: body?.qa, options: { systemPrompt: STUDENT_QA_PROMPT, isValid: isStudentQa, field: "qa" } },
   };
@@ -267,6 +279,7 @@ async function handleBriefing(request, response) {
     return sendJson(response, 413, { error: "draft-too-long" });
   }
   if (body.kind === "message-draft" && (!["attendance", "meeting"].includes(spec.input.purpose) || JSON.stringify(spec.input).length > 1500)) return sendJson(response, 413, { error: "message-too-long" });
+  if (body.kind === "major-analysis" && (!Array.isArray(spec.input.majors) || spec.input.majors.length > 20 || JSON.stringify(spec.input).length > 2500)) return sendJson(response, 413, { error: "majors-too-long" });
   if (body.kind === "student-qa" && !validStudentQa(spec.input)) return sendJson(response, 413, { error: "qa-too-long" });
   if (body.kind === "chat-find") {
     const messages = Array.isArray(spec.input.messages) ? spec.input.messages : null;
