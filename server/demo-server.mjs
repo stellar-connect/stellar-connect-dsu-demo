@@ -101,6 +101,7 @@ const MESSAGE_PROMPT = [
   "purpose가 attendance이면 교수가 결석·지각이 잦은 학생에게 보내는 안부 메시지입니다. 꾸짖지 말고 걱정하며 돕겠다는 해요체(~해요, ~주세요)로 쓰세요. 받는 학생 이름 자리는 {이름}이라고 글자 그대로 쓰세요.",
   "purpose가 meeting이면 학생의 면담 신청을 교수에게 알리는 메시지입니다. 합니다체(~습니다)로 쓰세요. 신청한 학생 이름 자리는 {학생}이라고 글자 그대로 쓰세요. facts.when, facts.mode, facts.topic은 한 글자도 바꾸지 말고 그대로 넣으세요.",
   "meeting 예시 — 입력 facts: when='3월 4일(수) 10:30', mode='대면', topic='진로가 고민돼요', place='2분반 3팀' → 출력 message: '{학생} 학생(2분반 3팀)이 3월 4일(수) 10:30에 대면 면담을 신청했습니다. 상담 내용은 \"진로가 고민돼요\"입니다. 가능하신지 확인해 주시면 감사하겠습니다.' 이 예시의 날짜·방식·내용이 아니라 반드시 이번 입력의 facts 값을 쓰세요.",
+  "purpose가 unread이면 매일 아침 자동으로 보내는 알림입니다. 필독 공지나 교수 라운지 글을 아직 확인하지 않은 사람에게 확인을 부탁합니다. 꾸짖지 말고 짧고 정중하게 2~3문장으로 쓰세요. facts.audience가 student이면 해요체(~해요, ~주세요), professor이면 합니다체(~습니다)로 쓰세요. 받는 사람 이름 자리는 {이름}이라고 글자 그대로 한 번만 쓰세요. 숫자와 공지 제목은 쓰지 마세요.",
   "draft와 facts에 없는 날짜, 요일, 시간, 장소, 횟수, 상담 내용은 절대 만들지 마세요. 숫자는 draft에 있는 숫자만 쓰세요.",
   "3~4문장, 250자 이내. 생각 과정은 쓰지 말고 JSON 객체 하나만 출력하세요.",
   "JSON 키: message(완성된 메시지, 문자열)",
@@ -278,7 +279,7 @@ async function handleBriefing(request, response) {
   if (body.kind === "notice-polish" && (String(spec.input.body ?? "").length > 4000 || String(spec.input.title ?? "").length > 200)) {
     return sendJson(response, 413, { error: "draft-too-long" });
   }
-  if (body.kind === "message-draft" && (!["attendance", "meeting"].includes(spec.input.purpose) || JSON.stringify(spec.input).length > 1500)) return sendJson(response, 413, { error: "message-too-long" });
+  if (body.kind === "message-draft" && (!["attendance", "meeting", "unread"].includes(spec.input.purpose) || JSON.stringify(spec.input).length > 1500)) return sendJson(response, 413, { error: "message-too-long" });
   if (body.kind === "major-analysis" && (!Array.isArray(spec.input.majors) || spec.input.majors.length > 20 || JSON.stringify(spec.input).length > 2500)) return sendJson(response, 413, { error: "majors-too-long" });
   if (body.kind === "student-qa" && !validStudentQa(spec.input)) return sendJson(response, 413, { error: "qa-too-long" });
   if (body.kind === "chat-find") {
