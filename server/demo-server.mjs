@@ -93,6 +93,16 @@ const NOTICE_PROMPT = [
   "생각 과정은 쓰지 말고 JSON 객체 하나만 출력하세요.",
   "JSON 키: title(40자 이내의 분명한 제목, 문자열), body(다듬은 본문, 줄바꿈은 \\n, 문자열), summary(학생에게 보여 줄 한 줄 요약, 문자열)",
 ].join("\n");
+const MESSAGE_PROMPT = [
+  "Reasoning: low",
+  "당신은 대학 수업 앱의 'STELLAR AI'입니다. 교수와 학생 사이의 짧은 1:1 메시지를 대신 다듬어 씁니다.",
+  "입력(JSON): purpose, facts(사실), draft(기본 문안). 이름은 없고 모든 내용은 시연용 가상 데이터입니다.",
+  "purpose가 attendance이면 교수가 결석·지각이 잦은 학생에게 보내는 안부 메시지입니다. 꾸짖지 말고 걱정하며 돕겠다는 따뜻한 해요체로 쓰세요. 받는 학생 이름 자리는 {이름}이라고 그대로 쓰세요.",
+  "purpose가 meeting이면 학생의 면담 신청을 교수에게 알리는 메시지입니다. 공손하고 분명한 합니다체로 쓰고, 신청한 학생 이름 자리는 {학생}이라고 그대로 쓰세요. facts.when(날짜와 시간)과 facts.mode(대면 또는 온라인)는 글자 그대로 넣으세요.",
+  "draft와 facts에 있는 사실(날짜, 시간, 횟수, 방식, 상담 내용)만 쓰고 절대 바꾸거나 새로 만들지 마세요. 숫자는 draft에 있는 것만 쓰세요.",
+  "3~4문장, 250자 이내. 생각 과정은 쓰지 말고 JSON 객체 하나만 출력하세요.",
+  "JSON 키: message(완성된 메시지, 문자열)",
+].join("\n");
 const CHAT_FIND_PROMPT = [
   "Reasoning: low",
   "당신은 대학 수업 앱의 'Stellar AI'입니다. 학생이 자기 팀 채팅에서 필요한 내용을 찾도록 돕습니다.",
@@ -124,6 +134,7 @@ export function validStudentQa(input) {
       && input.history.every(item => textUpTo(item?.q, 200) && textUpTo(item?.a, 300))));
 }
 const isChatFind = value => typeof value.answer === "string" && value.answer.trim().length > 0 && (value.matches === undefined || Array.isArray(value.matches));
+const isMessage = value => typeof value.message === "string" && value.message.trim().length > 0 && value.message.length <= 600;
 const isNotice = value => typeof value.title === "string" && typeof value.body === "string" && value.body.trim().length > 0;
 const TEMPLATE_ECHO = /이번 주 요약 2~3개|이유와 근거 수치|status가 attention인 팀 이름|구체적 조치 3개/;
 
@@ -244,6 +255,7 @@ async function handleBriefing(request, response) {
   const kinds = {
     "class-briefing": { input: body?.insights, options: {} },
     "notice-polish": { input: body?.draft, options: { systemPrompt: NOTICE_PROMPT, isValid: isNotice, field: "notice" } },
+    "message-draft": { input: body?.message, options: { systemPrompt: MESSAGE_PROMPT, isValid: isMessage, field: "message" } },
     "chat-find": { input: body?.find, options: { systemPrompt: CHAT_FIND_PROMPT, isValid: isChatFind, field: "find" } },
     "student-qa": { input: body?.qa, options: { systemPrompt: STUDENT_QA_PROMPT, isValid: isStudentQa, field: "qa" } },
   };
@@ -252,6 +264,7 @@ async function handleBriefing(request, response) {
   if (body.kind === "notice-polish" && (String(spec.input.body ?? "").length > 4000 || String(spec.input.title ?? "").length > 200)) {
     return sendJson(response, 413, { error: "draft-too-long" });
   }
+  if (body.kind === "message-draft" && (!["attendance", "meeting"].includes(spec.input.purpose) || JSON.stringify(spec.input).length > 1500)) return sendJson(response, 413, { error: "message-too-long" });
   if (body.kind === "student-qa" && !validStudentQa(spec.input)) return sendJson(response, 413, { error: "qa-too-long" });
   if (body.kind === "chat-find") {
     const messages = Array.isArray(spec.input.messages) ? spec.input.messages : null;
