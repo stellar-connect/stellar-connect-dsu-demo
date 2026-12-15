@@ -106,6 +106,17 @@ const MESSAGE_PROMPT = [
   "3~4문장, 250자 이내. 생각 과정은 쓰지 말고 JSON 객체 하나만 출력하세요.",
   "JSON 키: message(완성된 메시지, 문자열)",
 ].join("\n");
+const POLISH_PROMPT = [
+  "Reasoning: low",
+  "당신은 한국 대학 수업 앱의 'STELLAR AI'입니다. 사용자가 대략 적은 draft를 읽기 좋고 예의 바른 글로 다듬습니다. 뜻과 사실은 그대로 두고 표현만 고칩니다.",
+  "입력(JSON): purpose(글의 종류), writer(student 또는 staff), draft(대략 쓴 글). 모든 내용은 시연용 가상 데이터입니다.",
+  "반드시 한글로 된 한국어만 쓰세요. 한자, 중국어, 일본어를 섞지 마세요. 반말, 줄임말, 오타, 띄어쓰기를 바로잡고 모든 문장을 존댓말로 끝내세요.",
+  "writer가 student이면 교수나 선배에게 쓰는 공손한 해요체(~해요, ~주세요, ~일까요?)로 쓰세요. writer가 staff이면 학생이나 동료에게 쓰는 따뜻하고 분명한 말투로 쓰세요.",
+  "purpose별 규칙 — message: 1:1 메시지, 1~3문장. meeting: 면담에서 나누고 싶은 내용 한 문장, 60자 이내. question: 전공 선배·교수에게 묻는 질문. answer: 신입생이 이해하기 쉬운 답변. survey: 설문 제목 한 줄, 물음표나 명사로 끝나게, 40자 이내. briefing: 교수진에게 공유하는 주간 브리핑. draft의 줄 나눔과 '-' 목록을 유지하고 각 줄을 간결하게. notice: 학생에게 알리는 공지·자료 설명, 해야 할 일과 기한이 먼저 보이게.",
+  "draft에 없는 날짜, 요일, 시간, 장소, 이름, 숫자, 약속은 절대 만들지 마세요. draft에 있는 숫자와 고유명사는 한 글자도 바꾸지 마세요. 인사말이나 맺음말을 새로 길게 붙이지 마세요.",
+  "길이는 draft의 1.5배를 넘지 않게 하세요. 생각 과정은 쓰지 말고 JSON 객체 하나만 출력하세요.",
+  "JSON 키: text(다듬은 글, 문자열)",
+].join("\n");
 const MAJOR_PROMPT = [
   "Reasoning: low",
   "당신은 한국 대학 수업 앱의 'STELLAR AI'입니다. 1학년(전공 미정) 한 분반 학생들의 관심 전공 집계를 읽고, 담당 교수가 전공 안내를 준비하도록 짧게 분석합니다.",
@@ -149,6 +160,8 @@ export function validStudentQa(input) {
 }
 const isChatFind = value => typeof value.answer === "string" && value.answer.trim().length > 0 && (value.matches === undefined || Array.isArray(value.matches));
 const isMessage = value => typeof value.message === "string" && value.message.trim().length > 0 && value.message.length <= 600;
+const isPolished = value => typeof value.text === "string" && value.text.trim().length > 0 && value.text.length <= 4000;
+const POLISH_PURPOSES = ["message", "meeting", "question", "answer", "survey", "briefing", "notice"];
 const isNotice = value => typeof value.title === "string" && typeof value.body === "string" && value.body.trim().length > 0;
 const TEMPLATE_ECHO = /이번 주 요약 2~3개|이유와 근거 수치|status가 attention인 팀 이름|구체적 조치 3개/;
 
@@ -270,6 +283,7 @@ async function handleBriefing(request, response) {
     "class-briefing": { input: body?.insights, options: {} },
     "notice-polish": { input: body?.draft, options: { systemPrompt: NOTICE_PROMPT, isValid: isNotice, field: "notice" } },
     "message-draft": { input: body?.message, options: { systemPrompt: MESSAGE_PROMPT, isValid: isMessage, field: "message" } },
+    "text-polish": { input: body?.polish, options: { systemPrompt: POLISH_PROMPT, isValid: isPolished, field: "polish" } },
     "major-analysis": { input: body?.majors, options: { systemPrompt: MAJOR_PROMPT, isValid: isMajorAnalysis, field: "analysis" } },
     "chat-find": { input: body?.find, options: { systemPrompt: CHAT_FIND_PROMPT, isValid: isChatFind, field: "find" } },
     "student-qa": { input: body?.qa, options: { systemPrompt: STUDENT_QA_PROMPT, isValid: isStudentQa, field: "qa" } },
@@ -280,6 +294,7 @@ async function handleBriefing(request, response) {
     return sendJson(response, 413, { error: "draft-too-long" });
   }
   if (body.kind === "message-draft" && (!["attendance", "meeting", "unread"].includes(spec.input.purpose) || JSON.stringify(spec.input).length > 1500)) return sendJson(response, 413, { error: "message-too-long" });
+  if (body.kind === "text-polish" && (!POLISH_PURPOSES.includes(spec.input.purpose) || !["student", "staff"].includes(spec.input.writer) || typeof spec.input.draft !== "string" || spec.input.draft.length > 2000)) return sendJson(response, 413, { error: "polish-too-long" });
   if (body.kind === "major-analysis" && (!Array.isArray(spec.input.majors) || spec.input.majors.length > 20 || JSON.stringify(spec.input).length > 2500)) return sendJson(response, 413, { error: "majors-too-long" });
   if (body.kind === "student-qa" && !validStudentQa(spec.input)) return sendJson(response, 413, { error: "qa-too-long" });
   if (body.kind === "chat-find") {
